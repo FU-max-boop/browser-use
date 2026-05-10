@@ -26,6 +26,40 @@ class TestUrlAllowlistSecurity:
 		# Make sure legitimate auth credentials still work
 		assert watchdog._is_url_allowed('https://user:password@example.com') is True
 
+	def test_data_and_blob_urls_respect_domain_restrictions(self):
+		"""Test that originless URLs cannot bypass configured domain restrictions."""
+		from bubus import EventBus
+
+		from browser_use.browser.watchdogs.security_watchdog import SecurityWatchdog
+
+		# Unrestricted profiles keep the previous behavior for local/generated URLs.
+		open_profile = BrowserProfile(headless=True, user_data_dir=None)
+		open_session = BrowserSession(browser_profile=open_profile)
+		open_watchdog = SecurityWatchdog(browser_session=open_session, event_bus=EventBus())
+
+		assert open_watchdog._is_url_allowed('data:text/html,<h1>ok</h1>') is True
+		assert open_watchdog._is_url_allowed('blob:https://example.com/id') is True
+
+		# With an allowlist, data: has no origin to validate and blob: must match its origin.
+		allow_profile = BrowserProfile(allowed_domains=['example.com'], headless=True, user_data_dir=None)
+		allow_session = BrowserSession(browser_profile=allow_profile)
+		allow_watchdog = SecurityWatchdog(browser_session=allow_session, event_bus=EventBus())
+
+		assert allow_watchdog._is_url_allowed('data:text/html,<script>alert(1)</script>') is False
+		assert allow_watchdog._is_url_allowed('blob:https://example.com/id') is True
+		assert allow_watchdog._is_url_allowed('blob:https://www.example.com/id') is True
+		assert allow_watchdog._is_url_allowed('blob:https://evil.com/id') is False
+		assert allow_watchdog._is_url_allowed('blob:null/id') is False
+
+		# With a prohibit list, blob: origins are checked against the same deny rules.
+		prohibit_profile = BrowserProfile(prohibited_domains=['evil.com'], headless=True, user_data_dir=None)
+		prohibit_session = BrowserSession(browser_profile=prohibit_profile)
+		prohibit_watchdog = SecurityWatchdog(browser_session=prohibit_session, event_bus=EventBus())
+
+		assert prohibit_watchdog._is_url_allowed('data:text/html,<h1>blocked</h1>') is False
+		assert prohibit_watchdog._is_url_allowed('blob:https://example.com/id') is True
+		assert prohibit_watchdog._is_url_allowed('blob:https://evil.com/id') is False
+
 	def test_glob_pattern_matching(self):
 		"""Test that glob patterns in allowed_domains work correctly."""
 		from bubus import EventBus

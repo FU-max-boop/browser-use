@@ -178,9 +178,22 @@ class SecurityWatchdog(BaseWatchdog):
 			# Invalid URL
 			return False
 
-		# Allow data: and blob: URLs (they don't have hostnames)
+		has_domain_restrictions = bool(
+			self.browser_session.browser_profile.allowed_domains or self.browser_session.browser_profile.prohibited_domains
+		)
+
+		# Allow data: and blob: URLs only when no domain restrictions are configured.
+		# When restrictions exist, data: has no origin to validate and blob: must be checked
+		# against its embedded origin, e.g. blob:https://example.com/<uuid>.
 		if parsed.scheme in ['data', 'blob']:
-			return True
+			if not has_domain_restrictions:
+				return True
+			if parsed.scheme == 'data':
+				return False
+			blob_origin_url = url.removeprefix('blob:')
+			if blob_origin_url == url:
+				return False
+			return self._is_url_allowed(blob_origin_url)
 
 		# Get the actual host (domain)
 		host = parsed.hostname
@@ -193,10 +206,7 @@ class SecurityWatchdog(BaseWatchdog):
 				return False
 
 		# If no allowed_domains specified, allow all URLs
-		if (
-			not self.browser_session.browser_profile.allowed_domains
-			and not self.browser_session.browser_profile.prohibited_domains
-		):
+		if not has_domain_restrictions:
 			return True
 
 		# Check allowed domains (fast path for sets, slow path for lists with patterns)
